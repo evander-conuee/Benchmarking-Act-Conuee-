@@ -1,0 +1,81 @@
+
+name: Keep Alive - Cero Fugas
+
+on:
+  schedule:
+    - cron: '23 0,12 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cero-fugas-keep-alive
+  cancel-in-progress: false
+
+jobs:
+  keep-alive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Verificar actividad de Supabase
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_KEY: ${{ secrets.SUPABASE_KEY }}
+
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          if [[ -z "$SUPABASE_URL" || -z "$SUPABASE_KEY" ]]; then
+            echo "::error::Faltan los secretos de Supabase."
+            exit 1
+          fi
+
+          for consulta in 1 2 3; do
+
+            exitoso=false
+
+            for intento in 1 2 3; do
+
+              echo "Consulta $consulta - Intento $intento"
+
+              if respuesta=$(curl \
+                --silent \
+                --show-error \
+                --fail \
+                --connect-timeout 10 \
+                --max-time 20 \
+                --request POST \
+                "${SUPABASE_URL%/}/rest/v1/rpc/keep_alive" \
+                --header "apikey: $SUPABASE_KEY" \
+                --header "Content-Type: application/json" \
+                --data '{}'); then
+
+                if [[ "$respuesta" == "true" ]]; then
+                  echo "Consulta exitosa. Supabase activo."
+                  exitoso=true
+                  break
+                fi
+
+              fi
+
+              if [[ "$intento" -lt 3 ]]; then
+                sleep 5
+              fi
+
+            done
+
+            if [[ "$exitoso" != "true" ]]; then
+              echo "::error::No fue posible verificar Supabase."
+              exit 1
+            fi
+
+            if [[ "$consulta" -lt 3 ]]; then
+              sleep 5
+            fi
+
+          done
+
+          echo "Keep Alive completado correctamente."
